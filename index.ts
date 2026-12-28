@@ -106,8 +106,26 @@ const plugin = (options?: DeepPartial<PluginOptions>): AcceptedPlugin => {
           const queryname =
             opts.queries[query] || (opts.extractAll && _.kebabCase(query));
 
-          if (queryname) {
-            const css = postcss.root().append(atRule).toString();
+          // walkAtRules also visits descendants of already extracted queries.
+          if (queryname && atRule.root() === root) {
+            let extracted: postcss.AtRule | postcss.Rule = atRule.clone();
+            let parent: postcss.Node | undefined = atRule.parent;
+            while (parent && parent.type !== 'root') {
+              const { raws } = parent;
+              if (parent.type === 'atrule') {
+                const { name, params } = parent as postcss.AtRule;
+                // Recreating an anonymous layer would create a different layer.
+                if (name.toLowerCase() === 'layer' && !params) return;
+                extracted = postcss
+                  .atRule({ name, params, raws })
+                  .append(extracted);
+              } else if (parent.type === 'rule') {
+                const { selector } = parent as postcss.Rule;
+                extracted = postcss.rule({ selector, raws }).append(extracted);
+              }
+              parent = parent.parent;
+            }
+            const css = postcss.root().append(extracted).toString();
 
             addMedia(queryname, css, query);
             atRule.remove();

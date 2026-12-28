@@ -21,6 +21,60 @@ describe('Options', () => {
     await rimraf('test/output');
   });
 
+  it('keeps the enclosing at-rules and selectors of extracted queries', async () => {
+    const css = `
+      @layer base {
+        .a { color: red }
+        @media screen { .a { color: green } }
+      }
+      @supports (display: grid) {
+        @container card (width > 20em) {
+          .b { color: red; @media screen { color: blue } }
+        }
+      }
+    `;
+    const result = await postcss([
+      plugin({
+        output: { path: path.join(__dirname, 'output') },
+        stats: false,
+      }),
+    ]).process(css, { from: 'test/data/nested.css' });
+    const extracted = fs.readFileSync('test/output/nested-screen.css', 'utf8');
+
+    expect(extracted.replace(/\s+/g, ' ').trim()).toBe(
+      '@layer base { @media screen { .a { color: green } } } ' +
+        '@supports (display: grid) { @container card (width > 20em) { .b { @media screen { color: blue } } } }'
+    );
+    expect(result.css).not.toContain('@media');
+    expect(result.css.match(/color: red/g)).toHaveLength(2);
+  });
+
+  it('leaves queries in anonymous layers in place', async () => {
+    const css = '@layer { @media screen { .a { color: red } } }';
+    const result = await postcss([
+      plugin({
+        output: { path: path.join(__dirname, 'output') },
+        stats: false,
+      }),
+    ]).process(css, { from: 'test/data/anonymous.css' });
+
+    expect(result.css).toBe(css);
+    expect(fs.existsSync('test/output/anonymous-screen.css')).toBe(false);
+  });
+
+  it('only extracts a nested query once when its parent is extracted', async () => {
+    const css = '@media screen { @media (color) { .a { color: red } } }';
+    await postcss([
+      plugin({
+        output: { path: path.join(__dirname, 'output') },
+        stats: false,
+      }),
+    ]).process(css, { from: 'test/data/nested.css' });
+
+    expect(fs.readdirSync('test/output')).toEqual(['nested-screen.css']);
+    expect(fs.readFileSync('test/output/nested-screen.css', 'utf8')).toBe(css);
+  });
+
   describe('extractAll', () => {
     it('should only extract specified queries if false', async () => {
       const opts = {
